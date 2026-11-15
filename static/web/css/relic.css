@@ -18,6 +18,8 @@
   --crystal-bright: #c4a8f0;
   --fiber: #2cd5f0;
   --fiber-bright: #8cedfa;
+  --emerald: #2cd560;
+  --emerald-bright: #7df5a2;
   --ember: #c9922a;
   --sigil-yes: #6ecf8a;
   --sigil-no: #6b6358;
@@ -556,6 +558,10 @@ kbd {
   border-color: rgba(44, 213, 240, 0.25);
   box-shadow: inset 0 0 30px rgba(44, 213, 240, 0.04);
 }
+.range-section.emerald {
+  border-color: rgba(44, 213, 96, 0.25);
+  box-shadow: inset 0 0 30px rgba(44, 213, 96, 0.04);
+}
 .range-section.hidden {
   opacity: 0.75;
   border-style: dashed;
@@ -593,6 +599,7 @@ kbd {
 .range-section.magma .section-tag { color: #f08050; background: rgba(232, 90, 32, 0.12); }
 .range-section.crystal .section-tag { color: var(--crystal-bright); background: rgba(155, 111, 212, 0.12); }
 .range-section.fiber .section-tag { color: var(--fiber-bright); background: rgba(44, 213, 240, 0.12); }
+.range-section.emerald .section-tag { color: var(--emerald-bright); background: rgba(44, 213, 96, 0.12); }
 .range-section.hidden .section-tag { color: var(--parchment-faint); background: rgba(255,255,255,0.05); }
 
 .section-bri-row {

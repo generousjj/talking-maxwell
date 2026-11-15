@@ -10,24 +10,26 @@ const STORAGE_KEY = "relic-prop-config-v1";
 
 const DEFAULT_CONFIG = {
   totalLeds: 144,
-  triggerThreshold: 2.5,
+  triggerThreshold: 1.5,
   releaseThreshold: 1.2,
   brightnessPct: 5,
   brightness: {
     orb: 10,
     magma: 15,
-    crystal1: 10,
-    crystal2: 10,
-    fiber: 15,
+    crystal1: 5,
+    crystal2: 5,
+    fiber: 25,
+    emerald: 10,
   },
-  orb: [{ start: 0, end: 4 }],
+  orb: [{ start: 45, end: 55 }],
   magma: [
-    { start: 5, end: 10 },
-    { start: 12, end: 13 },
+    { start: 85, end: 95 },
+    { start: 100, end: 120 },
   ],
-  crystal1: [{ start: 20, end: 25 }],
-  crystal2: [{ start: 30, end: 36 }],
-  fiber: [{ start: 40, end: 44 }],
+  crystal1: [{ start: 65, end: 75 }],
+  crystal2: [{ start: 25, end: 35 }],
+  fiber: [{ start: 0, end: 5 }],
+  emerald: [{ start: 123, end: 143 }],
   hidden: [],
 };
 
@@ -89,6 +91,10 @@ function loadConfig() {
       const parsed = JSON.parse(raw);
       const conf = { ...DEFAULT_CONFIG, ...parsed };
       conf.brightness = { ...DEFAULT_CONFIG.brightness, ...(parsed.brightness || {}) };
+      // Migrate: if emerald wasn't configured yet, and magma still had 123-143, filter it out
+      if (!parsed.emerald && Array.isArray(conf.magma)) {
+        conf.magma = conf.magma.filter((r) => !(r.start === 123 && r.end === 143));
+      }
       return conf;
     }
   } catch (_) { /* ignore */ }
@@ -116,7 +122,7 @@ function paintBrightnessPills() {
     btn.setAttribute("aria-pressed", String(Number(btn.dataset.pct) === curVal));
   });
   // Section value display
-  for (const sec of ["orb", "magma", "crystal1", "crystal2", "fiber"]) {
+  for (const sec of ["orb", "magma", "crystal1", "crystal2", "fiber", "emerald"]) {
     const valEl = $(`briVal_${sec}`);
     if (valEl) {
       valEl.textContent = `${config.brightness?.[sec] ?? 10}%`;
@@ -130,6 +136,7 @@ const SECTION_CMD_MAP = {
   crystal1: "BC",
   crystal2: "BD",
   fiber: "BF",
+  emerald: "BE",
 };
 
 async function setSectionBrightness(sec, pct) {
@@ -171,6 +178,7 @@ function liveSnapshot() {
     crystal1: config.crystal1,
     crystal2: config.crystal2,
     fiber: config.fiber,
+    emerald: config.emerald,
     hidden: config.hidden,
   };
 }
@@ -210,9 +218,9 @@ function parseCfgLine(line) {
   if (trig) setOnStone(els.boardTrig, trig[1]);
   if (rel) setOnStone(els.boardRel, rel[1]);
   if (/fire line restarted/i.test(line)) sawMagmaRestart = true;
-  const briMatch = line.match(/B([OMCDF])=(\d+)/i);
+  const briMatch = line.match(/B([OMCDFEG])=(\d+)/i);
   if (briMatch) {
-    const secMap = { O: "orb", M: "magma", C: "crystal1", D: "crystal2", F: "fiber" };
+    const secMap = { O: "orb", M: "magma", C: "crystal1", D: "crystal2", F: "fiber", E: "emerald", G: "emerald" };
     const sec = secMap[briMatch[1].toUpperCase()];
     if (sec) {
       if (!config.brightness) config.brightness = {};
@@ -343,21 +351,23 @@ async function pushLiveToBoard({ silent = false, force = false, restartMagma = t
     `=R${config.releaseThreshold}`,
     `=BO${bri.orb ?? 10}`,
     `=BM${bri.magma ?? 15}`,
-    `=BC${bri.crystal1 ?? 10}`,
-    `=BD${bri.crystal2 ?? 10}`,
-    `=BF${bri.fiber ?? 15}`,
+    `=BC${bri.crystal1 ?? 5}`,
+    `=BD${bri.crystal2 ?? 5}`,
+    `=BF${bri.fiber ?? 25}`,
+    `=BE${bri.emerald ?? 10}`,
     `=O${rangesPayload(config.orb)}`,
     `=M${magmaNow}`,
     `=C${rangesPayload(config.crystal1)}`,
     `=D${rangesPayload(config.crystal2)}`,
     `=F${rangesPayload(config.fiber)}`,
+    `=E${rangesPayload(config.emerald)}`,
     `=H${rangesPayload(config.hidden)}`,
   ];
   await writeSerial(`${lines.join("\r\n")}\r\n`);
   lastPushedJson = snap;
   lastMagmaPayload = magmaNow;
   if (!silent) {
-    log(`Pushed live  Bri: orb=${bri.orb}% magma=${bri.magma}% c1=${bri.crystal1}% c2=${bri.crystal2}% fiber=${bri.fiber}%  magma ${magmaNow || "(none)"}`);
+    log(`Pushed live  Bri: orb=${bri.orb}% magma=${bri.magma}% c1=${bri.crystal1}% c2=${bri.crystal2}% fiber=${bri.fiber}% emerald=${bri.emerald}%  magma ${magmaNow || "(none)"}`);
   }
 
   if (restartMagma && magmaChanged) {
@@ -546,7 +556,7 @@ function makeRangeRow(key, index, range, showDirection) {
 
 function collectRangesFromDom() {
   const out = {};
-  for (const key of ["orb", "magma", "crystal1", "crystal2", "fiber", "hidden"]) {
+  for (const key of ["orb", "magma", "crystal1", "crystal2", "fiber", "emerald", "hidden"]) {
     out[key] = [];
     document.querySelectorAll(`.range-row[data-key="${key}"]`).forEach((row) => {
       const inputs = row.querySelectorAll('input[type="number"]');
@@ -603,6 +613,11 @@ function renderForm() {
       "fiber", false,
     ),
     renderRangeSection(
+      "emerald", "Emerald Vein", "Verdant Shimmer",
+      "Luminous green mineral shimmer — living jade and emerald seams across the stone.",
+      "emerald", false,
+    ),
+    renderRangeSection(
       "hidden", "Sealed Sections", "Dark",
       "Pixels forced off — gaps, dead wire, or unused stone.",
       "hidden", false,
@@ -655,6 +670,10 @@ ${rangesToCpp("FIBER_RANGES", c.fiber)}
 static const uint8_t FIBER_RANGE_COUNT =
     sizeof(FIBER_RANGES) / sizeof(FIBER_RANGES[0]);
 
+${rangesToCpp("EMERALD_RANGES", c.emerald)}
+static const uint8_t EMERALD_RANGE_COUNT =
+    sizeof(EMERALD_RANGES) / sizeof(EMERALD_RANGES[0]);
+
 ${rangesToCpp("HIDDEN_RANGES", c.hidden)}
 static const uint8_t HIDDEN_RANGE_COUNT =
     sizeof(HIDDEN_RANGES) / sizeof(HIDDEN_RANGES[0]);
@@ -665,9 +684,10 @@ static const float MAGNET_RELEASE_THRESHOLD = ${c.releaseThreshold}f;
 // Per-section brightness (0-100%)
 static const uint8_t BRIGHTNESS_ORB      = ${bri.orb ?? 10};
 static const uint8_t BRIGHTNESS_MAGMA    = ${bri.magma ?? 15};
-static const uint8_t BRIGHTNESS_CRYSTAL1 = ${bri.crystal1 ?? 10};
-static const uint8_t BRIGHTNESS_CRYSTAL2 = ${bri.crystal2 ?? 10};
-static const uint8_t BRIGHTNESS_FIBER    = ${bri.fiber ?? 15};
+static const uint8_t BRIGHTNESS_CRYSTAL1 = ${bri.crystal1 ?? 5};
+static const uint8_t BRIGHTNESS_CRYSTAL2 = ${bri.crystal2 ?? 5};
+static const uint8_t BRIGHTNESS_FIBER    = ${bri.fiber ?? 25};
+static const uint8_t BRIGHTNESS_EMERALD  = ${bri.emerald ?? 10};
 `;
 }
 
@@ -739,7 +759,7 @@ function init() {
       const pct = Number(btn.dataset.pct);
       config.brightnessPct = pct;
       if (!config.brightness) config.brightness = {};
-      for (const sec of ["orb", "magma", "crystal1", "crystal2", "fiber"]) {
+      for (const sec of ["orb", "magma", "crystal1", "crystal2", "fiber", "emerald"]) {
         config.brightness[sec] = pct;
       }
       paintBrightnessPills();
