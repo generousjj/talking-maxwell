@@ -13,6 +13,13 @@ const DEFAULT_CONFIG = {
   triggerThreshold: 2.5,
   releaseThreshold: 1.2,
   brightnessPct: 5,
+  brightness: {
+    orb: 10,
+    magma: 15,
+    crystal1: 10,
+    crystal2: 10,
+    fiber: 15,
+  },
   orb: [{ start: 0, end: 4 }],
   magma: [
     { start: 5, end: 10 },
@@ -20,6 +27,7 @@ const DEFAULT_CONFIG = {
   ],
   crystal1: [{ start: 20, end: 25 }],
   crystal2: [{ start: 30, end: 36 }],
+  fiber: [{ start: 40, end: 44 }],
   hidden: [],
 };
 
@@ -79,7 +87,9 @@ function loadConfig() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return { ...DEFAULT_CONFIG, ...parsed };
+      const conf = { ...DEFAULT_CONFIG, ...parsed };
+      conf.brightness = { ...DEFAULT_CONFIG.brightness, ...(parsed.brightness || {}) };
+      return conf;
     }
   } catch (_) { /* ignore */ }
   return structuredClone(DEFAULT_CONFIG);
@@ -91,13 +101,48 @@ function persistConfig() {
 
 function normalizeBrightness(pct) {
   const n = Number(pct);
-  return n === 2 || n === 5 || n === 10 || n === 15 ? n : 5;
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n) : 5;
 }
 
 function paintBrightnessPills() {
-  document.querySelectorAll(".bri-pill").forEach((btn) => {
+  // Master preset pills
+  document.querySelectorAll("#briPills .bri-pill").forEach((btn) => {
     btn.setAttribute("aria-pressed", String(Number(btn.dataset.pct) === config.brightnessPct));
   });
+  // Per-section pills
+  document.querySelectorAll(".section-bri-row .bri-pill").forEach((btn) => {
+    const sec = btn.dataset.section;
+    const curVal = config.brightness?.[sec] ?? 10;
+    btn.setAttribute("aria-pressed", String(Number(btn.dataset.pct) === curVal));
+  });
+  // Section value display
+  for (const sec of ["orb", "magma", "crystal1", "crystal2", "fiber"]) {
+    const valEl = $(`briVal_${sec}`);
+    if (valEl) {
+      valEl.textContent = `${config.brightness?.[sec] ?? 10}%`;
+    }
+  }
+}
+
+const SECTION_CMD_MAP = {
+  orb: "BO",
+  magma: "BM",
+  crystal1: "BC",
+  crystal2: "BD",
+  fiber: "BF",
+};
+
+async function setSectionBrightness(sec, pct) {
+  if (!config.brightness) config.brightness = {};
+  const validPct = normalizeBrightness(pct);
+  config.brightness[sec] = validPct;
+  persistConfig();
+  paintBrightnessPills();
+  const cmd = SECTION_CMD_MAP[sec];
+  if (writer && cmd) {
+    await writeSerial(`=${cmd}${validPct}\r\n`);
+    log(`Brightness → ${sec} set to ${validPct}%`);
+  }
 }
 
 function lastPixelIndex() {
@@ -120,10 +165,12 @@ function liveSnapshot() {
     triggerThreshold: config.triggerThreshold,
     releaseThreshold: config.releaseThreshold,
     brightnessPct: config.brightnessPct,
+    brightness: config.brightness,
     orb: config.orb,
     magma: config.magma,
     crystal1: config.crystal1,
     crystal2: config.crystal2,
+    fiber: config.fiber,
     hidden: config.hidden,
   };
 }
@@ -163,6 +210,16 @@ function parseCfgLine(line) {
   if (trig) setOnStone(els.boardTrig, trig[1]);
   if (rel) setOnStone(els.boardRel, rel[1]);
   if (/fire line restarted/i.test(line)) sawMagmaRestart = true;
+  const briMatch = line.match(/B([OMCDF])=(\d+)/i);
+  if (briMatch) {
+    const secMap = { O: "orb", M: "magma", C: "crystal1", D: "crystal2", F: "fiber" };
+    const sec = secMap[briMatch[1].toUpperCase()];
+    if (sec) {
+      if (!config.brightness) config.brightness = {};
+      config.brightness[sec] = Number(briMatch[2]);
+      paintBrightnessPills();
+    }
+  }
 }
 
 function updateDeltaBar(deltaStr) {
@@ -280,21 +337,27 @@ async function pushLiveToBoard({ silent = false, force = false, restartMagma = t
     if (!silent) log("Stone already has this map");
     return;
   }
+  const bri = config.brightness || DEFAULT_CONFIG.brightness;
   const lines = [
     `=T${config.triggerThreshold}`,
     `=R${config.releaseThreshold}`,
-    `=B${config.brightnessPct}`,
+    `=BO${bri.orb ?? 10}`,
+    `=BM${bri.magma ?? 15}`,
+    `=BC${bri.crystal1 ?? 10}`,
+    `=BD${bri.crystal2 ?? 10}`,
+    `=BF${bri.fiber ?? 15}`,
     `=O${rangesPayload(config.orb)}`,
     `=M${magmaNow}`,
     `=C${rangesPayload(config.crystal1)}`,
     `=D${rangesPayload(config.crystal2)}`,
+    `=F${rangesPayload(config.fiber)}`,
     `=H${rangesPayload(config.hidden)}`,
   ];
   await writeSerial(`${lines.join("\r\n")}\r\n`);
   lastPushedJson = snap;
   lastMagmaPayload = magmaNow;
   if (!silent) {
-    log(`Pushed live  B=${config.brightnessPct}%  magma ${magmaNow || "(none)"}`);
+    log(`Pushed live  Bri: orb=${bri.orb}% magma=${bri.magma}% c1=${bri.crystal1}% c2=${bri.crystal2}% fiber=${bri.fiber}%  magma ${magmaNow || "(none)"}`);
   }
 
   if (restartMagma && magmaChanged) {
@@ -366,6 +429,31 @@ function renderRangeSection(key, title, tag, desc, extraClass, showDirection) {
     <div class="range-rows" data-key="${key}"></div>
     <button type="button" class="add-range" data-key="${key}">+ Add segment</button>
   `;
+
+  if (key !== "hidden") {
+    const briRow = document.createElement("div");
+    briRow.className = "section-bri-row";
+    const curPct = config.brightness?.[key] ?? 10;
+    briRow.innerHTML = `
+      <span class="bri-label">Brightness:</span>
+      <div class="bri-pills" role="group" aria-label="${title} brightness">
+        <button type="button" class="bri-pill" data-section="${key}" data-pct="2">2%</button>
+        <button type="button" class="bri-pill" data-section="${key}" data-pct="5">5%</button>
+        <button type="button" class="bri-pill" data-section="${key}" data-pct="10">10%</button>
+        <button type="button" class="bri-pill" data-section="${key}" data-pct="15">15%</button>
+        <button type="button" class="bri-pill" data-section="${key}" data-pct="25">25%</button>
+        <button type="button" class="bri-pill" data-section="${key}" data-pct="50">50%</button>
+      </div>
+      <span class="section-bri-val" id="briVal_${key}">${curPct}%</span>
+    `;
+    briRow.querySelectorAll(".bri-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        setSectionBrightness(key, Number(btn.dataset.pct)).catch((e) => log(e.message, { err: true }));
+      });
+    });
+    section.insertBefore(briRow, section.querySelector(".range-rows"));
+  }
+
   const rows = section.querySelector(".range-rows");
   const ranges = config[key] || [];
   ranges.forEach((r, i) => rows.appendChild(makeRangeRow(key, i, r, showDirection)));
@@ -458,7 +546,7 @@ function makeRangeRow(key, index, range, showDirection) {
 
 function collectRangesFromDom() {
   const out = {};
-  for (const key of ["orb", "magma", "crystal1", "crystal2", "hidden"]) {
+  for (const key of ["orb", "magma", "crystal1", "crystal2", "fiber", "hidden"]) {
     out[key] = [];
     document.querySelectorAll(`.range-row[data-key="${key}"]`).forEach((row) => {
       const inputs = row.querySelectorAll('input[type="number"]');
@@ -496,7 +584,7 @@ function renderForm() {
     ),
     renderRangeSection(
       "magma", "Molten Cracks", "Fire line",
-      "Heat runs from first index toward second. Whole strip is 0→143 (144 typed in is clamped to the last LED). Delete extra segments to test one crack.",
+      "Heat runs from first index toward second with a traveling orangey pulse. Whole strip is 0→143 (144 typed in is clamped to the last LED). Delete extra segments to test one crack.",
       "magma", true,
     ),
     renderRangeSection(
@@ -508,6 +596,11 @@ function renderForm() {
       "crystal2", "Crystal Cluster II", "Amethyst",
       "Second gem formation — shimmers independently.",
       "crystal", false,
+    ),
+    renderRangeSection(
+      "fiber", "Fiber Optics", "5-Strand Loom",
+      "5 LEDs in a row feeding 5 optical fibers. Twinkling celestial filaments.",
+      "fiber", false,
     ),
     renderRangeSection(
       "hidden", "Sealed Sections", "Dark",
@@ -538,6 +631,7 @@ function rangesToCpp(name, ranges) {
 function buildExportSnippet() {
   syncConfigFromForm();
   const c = config;
+  const bri = c.brightness || DEFAULT_CONFIG.brightness;
   return `// --- Relic export (${new Date().toISOString().slice(0, 10)}) ---
 // BTF-LIGHTING WS2812B ECO · 144 LEDs/m · GRB · paste into config.h
 
@@ -557,13 +651,23 @@ ${rangesToCpp("CRYSTAL_2_RANGES", c.crystal2)}
 static const uint8_t CRYSTAL_2_RANGE_COUNT =
     sizeof(CRYSTAL_2_RANGES) / sizeof(CRYSTAL_2_RANGES[0]);
 
+${rangesToCpp("FIBER_RANGES", c.fiber)}
+static const uint8_t FIBER_RANGE_COUNT =
+    sizeof(FIBER_RANGES) / sizeof(FIBER_RANGES[0]);
+
 ${rangesToCpp("HIDDEN_RANGES", c.hidden)}
 static const uint8_t HIDDEN_RANGE_COUNT =
     sizeof(HIDDEN_RANGES) / sizeof(HIDDEN_RANGES[0]);
 
 static const float MAGNET_TRIGGER_THRESHOLD = ${c.triggerThreshold}f;
 static const float MAGNET_RELEASE_THRESHOLD = ${c.releaseThreshold}f;
-// Live brightness: ${c.brightnessPct}% (2 / 5 / 10 / 15)
+
+// Per-section brightness (0-100%)
+static const uint8_t BRIGHTNESS_ORB      = ${bri.orb ?? 10};
+static const uint8_t BRIGHTNESS_MAGMA    = ${bri.magma ?? 15};
+static const uint8_t BRIGHTNESS_CRYSTAL1 = ${bri.crystal1 ?? 10};
+static const uint8_t BRIGHTNESS_CRYSTAL2 = ${bri.crystal2 ?? 10};
+static const uint8_t BRIGHTNESS_FIBER    = ${bri.fiber ?? 15};
 `;
 }
 
@@ -630,10 +734,16 @@ function init() {
     });
   }
 
-  document.querySelectorAll(".bri-pill").forEach((btn) => {
+  document.querySelectorAll("#briPills .bri-pill").forEach((btn) => {
     btn.addEventListener("click", () => {
-      config.brightnessPct = Number(btn.dataset.pct);
+      const pct = Number(btn.dataset.pct);
+      config.brightnessPct = pct;
+      if (!config.brightness) config.brightness = {};
+      for (const sec of ["orb", "magma", "crystal1", "crystal2", "fiber"]) {
+        config.brightness[sec] = pct;
+      }
       paintBrightnessPills();
+      persistConfig();
       pushLiveToBoard({ force: true }).catch((e) => log(e.message, { err: true }));
     });
   });

@@ -16,6 +16,8 @@
   --magma-deep: #8b1a0a;
   --crystal: #9b6fd4;
   --crystal-bright: #c4a8f0;
+  --fiber: #2cd5f0;
+  --fiber-bright: #8cedfa;
   --ember: #c9922a;
   --sigil-yes: #6ecf8a;
   --sigil-no: #6b6358;
@@ -550,6 +552,10 @@ kbd {
   border-color: rgba(155, 111, 212, 0.25);
   box-shadow: inset 0 0 30px rgba(155, 111, 212, 0.04);
 }
+.range-section.fiber {
+  border-color: rgba(44, 213, 240, 0.25);
+  box-shadow: inset 0 0 30px rgba(44, 213, 240, 0.04);
+}
 .range-section.hidden {
   opacity: 0.75;
   border-style: dashed;
@@ -586,7 +592,30 @@ kbd {
 .range-section.orb .section-tag { color: var(--orb-mid); background: rgba(240, 200, 120, 0.12); }
 .range-section.magma .section-tag { color: #f08050; background: rgba(232, 90, 32, 0.12); }
 .range-section.crystal .section-tag { color: var(--crystal-bright); background: rgba(155, 111, 212, 0.12); }
+.range-section.fiber .section-tag { color: var(--fiber-bright); background: rgba(44, 213, 240, 0.12); }
 .range-section.hidden .section-tag { color: var(--parchment-faint); background: rgba(255,255,255,0.05); }
+
+.section-bri-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.35rem 0 0.65rem 0;
+  font-size: 0.78rem;
+  color: var(--parchment-dim);
+}
+.section-bri-row .bri-pills {
+  margin: 0;
+}
+.section-bri-row .bri-pill {
+  padding: 0.2rem 0.45rem;
+  font-size: 0.72rem;
+}
+.section-bri-row .section-bri-val {
+  font-family: var(--font-display), serif;
+  color: var(--parchment);
+  min-width: 2.4rem;
+  font-size: 0.76rem;
+}
 
 .range-rows { display: flex; flex-direction: column; gap: 0.45rem; margin-bottom: 0.5rem; }
 
