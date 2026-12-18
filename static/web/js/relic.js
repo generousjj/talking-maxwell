@@ -584,7 +584,6 @@ function renderForm() {
   els.totalLeds.value = String(config.totalLeds);
   els.triggerThresh.value = String(config.triggerThreshold);
   els.releaseThresh.value = String(config.releaseThreshold);
-  paintBrightnessPills();
 
   els.rangeSections.replaceChildren(
     renderRangeSection(
@@ -623,6 +622,9 @@ function renderForm() {
       "hidden", false,
     ),
   );
+
+  // Paint pills after section rows are mounted so per-section aria-pressed states apply.
+  paintBrightnessPills();
 
   els.rangeSections.querySelectorAll(".add-range").forEach((btn) => {
     btn.addEventListener("click", () => {
