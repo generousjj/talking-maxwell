@@ -6,7 +6,7 @@
  */
 
 const BAUD = 115200;
-const STORAGE_KEY = "relic-prop-config-v1";
+const STORAGE_KEY = "relic-prop-config-v2";
 
 const DEFAULT_CONFIG = {
   totalLeds: 144,
@@ -237,7 +237,7 @@ function updateDeltaBar(deltaStr) {
     els.deltaFill.style.width = "0%";
     return;
   }
-  const trigger = Number(els.triggerThresh?.value) || config.triggerThreshold || 2.5;
+  const trigger = Number(els.triggerThresh?.value) || config.triggerThreshold || DEFAULT_CONFIG.triggerThreshold;
   const pct = Math.min(100, (d / (trigger * 1.5)) * 100);
   els.deltaFill.style.width = `${pct}%`;
 }
@@ -572,9 +572,9 @@ function collectRangesFromDom() {
 }
 
 function syncConfigFromForm() {
-  config.totalLeds = Number(els.totalLeds.value) || 144;
-  config.triggerThreshold = Number(els.triggerThresh.value) || 2.5;
-  config.releaseThreshold = Number(els.releaseThresh.value) || 1.2;
+  config.totalLeds = Number(els.totalLeds.value) || DEFAULT_CONFIG.totalLeds;
+  config.triggerThreshold = Number(els.triggerThresh.value) || DEFAULT_CONFIG.triggerThreshold;
+  config.releaseThreshold = Number(els.releaseThresh.value) || DEFAULT_CONFIG.releaseThreshold;
   config.brightnessPct = normalizeBrightness(config.brightnessPct);
   Object.assign(config, collectRangesFromDom());
 }
