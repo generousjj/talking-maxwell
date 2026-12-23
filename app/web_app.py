@@ -183,9 +183,8 @@ def _web_root() -> Path:
 # --------------------------------------------------------------------
 
 async def handle_login_page(request: web.Request) -> web.Response:
-    if current_session(request) is not None:
-        raise web.HTTPFound("/")
-    return _send_static_file(request, "login.html")
+    # Password gate disabled — send visitors straight to the app.
+    raise web.HTTPFound("/")
 
 
 async def handle_index(request: web.Request) -> web.Response:
@@ -193,21 +192,18 @@ async def handle_index(request: web.Request) -> web.Response:
 
 
 async def handle_admits(request: web.Request) -> web.Response:
-    # Cartoon-bubble, end-user-friendly UI. Same session gate as /
-    # (the auth middleware already covered that); renders the static
-    # asset, which pulls the browser realtime + Web Serial modules.
+    # Cartoon-bubble, end-user-friendly UI.
     return _send_static_file(request, "admits.html")
 
 
 async def handle_sing(request: web.Request) -> web.Response:
     # Song lip-sync "jukebox" page — the booth's headline experience.
-    # Same session gate as the other pages.
     return _send_static_file(request, "sing.html")
 
 
 async def handle_relic(request: web.Request) -> web.Response:
-    # Artifact prop lighting — Web Serial control panel.
-    return _send_static_file(request, "relic.html")
+    # Moved to standalone repo at https://relic.judestjohn.com
+    raise web.HTTPFound("https://relic.judestjohn.com")
 
 
 async def handle_health(_request: web.Request) -> web.Response:

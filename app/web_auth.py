@@ -77,30 +77,12 @@ async def auth_middleware(
     request: web.Request,
     handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
 ) -> web.StreamResponse:
-    """Gate protected paths behind the signed session cookie.
+    """Origin check for state-changing API requests.
 
-    Public paths (``/login``, ``/api/auth/login``, ``/api/auth/me``,
-    ``/static/...``, ``/healthz``) pass through. Everything else
-    redirects (HTML) or 401s (JSON) when the cookie is missing or
-    invalid.
+    Password gating is intentionally disabled so all pages and API
+    routes are directly accessible without login.
     """
     path = request.path
-    public = (
-        path == "/login"
-        or path == "/healthz"
-        or path == "/api/auth/login"
-        or path == "/api/auth/me"
-        or path.startswith("/static/")
-    )
-    if not public:
-        session = current_session(request)
-        if session is None:
-            if path.startswith("/api/"):
-                return web.json_response(
-                    {"ok": False, "error": "unauthorized"}, status=401
-                )
-            raise web.HTTPFound("/login")
-        request["session"] = session
 
     # Origin check for state-changing API requests. Belt-and-suspenders
     # CSRF protection on top of SameSite=Lax.
@@ -167,16 +149,16 @@ async def handle_logout(request: web.Request) -> web.Response:
 
 async def handle_me(request: web.Request) -> web.Response:
     session = current_session(request)
-    if session is None:
-        return web.json_response({"ok": False, "authed": False}, status=200)
-    return web.json_response(
-        {
-            "ok": True,
-            "authed": True,
-            "uid": session.get("uid"),
-            "exp": session.get("exp"),
-        }
-    )
+    if session is not None:
+        return web.json_response(
+            {
+                "ok": True,
+                "authed": True,
+                "uid": session.get("uid"),
+                "exp": session.get("exp"),
+            }
+        )
+    return web.json_response({"ok": True, "authed": True, "uid": "public"})
 
 
 def _client_ip(request: web.Request) -> str:

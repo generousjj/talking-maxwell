@@ -12,7 +12,7 @@
 // remembers it for this origin, every tab on the same laptop opens
 // without the chooser.
 
-import { apiJson, whoami } from "./auth.js";
+import { apiJson } from "./auth.js";
 import { WebSerialTransport } from "./serial.js";
 import { EnvelopeFollower, DEFAULT_JAW_CALIBRATION } from "./envelope.js";
 import { BehaviorEngine, DEFAULT_GAINS } from "./behavior.js";
@@ -26,11 +26,6 @@ import {
   persistSelectTo,
   outputPickerSupported,
 } from "./audio_devices.js";
-
-(async () => {
-  const me = await whoami();
-  if (!me.authed) location.replace("/login?next=/admits");
-})();
 
 const $ = (id) => document.getElementById(id);
 

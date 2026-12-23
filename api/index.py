@@ -333,31 +333,16 @@ class RestoreVercelPathMiddleware:
 
 
 class AuthAndOriginMiddleware(BaseHTTPMiddleware):
-    """Session gate + Origin check, mirroring the aiohttp middleware.
+    """Origin check for state-changing API requests.
 
-    Public paths: ``/login``, ``/api/auth/login``, ``/api/auth/me``,
-    ``/healthz``, and anything under ``/static/``. Everything else
-    requires a valid session cookie. State-changing API calls must
-    come from the configured Origin (or same-origin when unset).
+    Password gating is intentionally disabled so all pages and API
+    routes are directly accessible without login. State-changing API
+    calls must still come from the configured Origin (or same-origin
+    when unset).
     """
 
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
-        public = (
-            path == "/login"
-            or path == "/healthz"
-            or path == "/api/auth/login"
-            or path == "/api/auth/me"
-            or path.startswith("/static/")
-        )
-        if not public:
-            if _current_session(request) is None:
-                if path.startswith("/api/"):
-                    return JSONResponse(
-                        {"ok": False, "error": "unauthorized"}, status_code=401
-                    )
-                return RedirectResponse(url="/login", status_code=302)
-
         if request.method not in ("GET", "HEAD", "OPTIONS") and path.startswith("/api/"):
             origin = request.headers.get("origin") or request.headers.get("referer")
             if AUTH_CONFIG.allowed_origin:
@@ -414,9 +399,8 @@ async def healthz() -> JSONResponse:
 
 @app.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
-    if _current_session(request) is not None:
-        return RedirectResponse(url="/", status_code=302)
-    return _serve_html("login.html")
+    # Password gate disabled — send visitors straight to the app.
+    return RedirectResponse(url="/", status_code=302)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -426,8 +410,7 @@ async def index_page(request: Request):
 
 @app.get("/admits", response_class=HTMLResponse)
 async def admits_page(request: Request):
-    # End-user-facing cartoon UI. Same auth gate as the operator page;
-    # a booth host logs in once and hands the laptop to guests.
+    # End-user-facing cartoon UI.
     return _serve_html("admits.html")
 
 
@@ -437,10 +420,10 @@ async def sing_page(request: Request):
     return _serve_html("sing.html")
 
 
-@app.get("/relic", response_class=HTMLResponse)
+@app.get("/relic")
 async def relic_page(request: Request):
-    # Artifact prop lighting control — Web Serial to Sparkle Motion Mini.
-    return _serve_html("relic.html")
+    # Moved to standalone repo at https://relic.judestjohn.com
+    return RedirectResponse(url="https://relic.judestjohn.com", status_code=302)
 
 
 def _serve_html(name: str) -> Response:
@@ -499,16 +482,16 @@ async def auth_logout():
 @app.get("/api/auth/me")
 async def auth_me(request: Request):
     session = _current_session(request)
-    if session is None:
-        return JSONResponse({"ok": False, "authed": False})
-    return JSONResponse(
-        {
-            "ok": True,
-            "authed": True,
-            "uid": session.get("uid"),
-            "exp": session.get("exp"),
-        }
-    )
+    if session is not None:
+        return JSONResponse(
+            {
+                "ok": True,
+                "authed": True,
+                "uid": session.get("uid"),
+                "exp": session.get("exp"),
+            }
+        )
+    return JSONResponse({"ok": True, "authed": True, "uid": "public"})
 
 
 # --------------------------------------------------------------------

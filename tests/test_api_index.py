@@ -88,36 +88,22 @@ def test_health_is_public(client):
     assert resp.json()["ok"] is True
 
 
-def test_vercel_path_query_serves_login(client):
+def test_vercel_path_query_redirects_login_to_index(client):
     c, _ = client
     resp = c.get("/api", params={"__path": "/login"}, follow_redirects=False)
-    assert resp.status_code == 200
-    assert "text/html" in resp.headers.get("content-type", "")
-    assert "Maxwell" in resp.text
-    c, _ = client
-    resp = c.get("/healthz")
-    assert resp.status_code == 200
-    assert resp.json()["ok"] is True
+    assert resp.status_code == 302
+    assert resp.headers["location"] == "/"
 
 
-def test_index_redirects_when_unauthenticated(client):
+def test_index_renders_without_auth(client):
     c, _ = client
     resp = c.get("/", follow_redirects=False)
-    assert resp.status_code == 302
-    assert resp.headers["location"] == "/login"
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers.get("content-type", "")
 
 
-def test_admits_page_requires_auth_and_renders(client):
+def test_admits_page_renders_without_auth(client):
     c, _ = client
-    # Unauthed: redirect to /login like every other non-public page.
-    resp = c.get("/admits", follow_redirects=False)
-    assert resp.status_code == 302
-    assert resp.headers["location"] == "/login"
-
-    # Authed: serves the cartoon-bubble admits HTML with the expected
-    # title and a script import for admits.js. If these go missing, the
-    # booth guest UI silently breaks, so we fail loudly here instead.
-    c.post("/api/auth/login", json={"password": PASSWORD})
     page = c.get("/admits")
     assert page.status_code == 200
     body = page.text
@@ -125,15 +111,17 @@ def test_admits_page_requires_auth_and_renders(client):
     assert "/static/web/js/admits.js" in body
 
 
-def test_api_returns_401_when_unauthenticated(client):
+def test_api_accessible_without_auth(client):
     c, _ = client
-    resp = c.post("/api/web/realtime/session", json={})
-    assert resp.status_code == 401
-    assert resp.json()["error"] == "unauthorized"
+    resp = c.get("/api/web/config")
+    assert resp.status_code == 200
 
 
 def test_login_flow_and_me(client):
     c, _ = client
+    # /api/auth/me always reports authed when the password gate is disabled.
+    assert c.get("/api/auth/me").json()["authed"] is True
+
     bad = c.post("/api/auth/login", json={"password": "nope"})
     assert bad.status_code == 401
 
@@ -147,7 +135,7 @@ def test_login_flow_and_me(client):
     assert body["uid"] == "operator"
 
     assert c.post("/api/auth/logout").status_code == 200
-    assert c.get("/api/auth/me").json()["authed"] is False
+    assert c.get("/api/auth/me").json()["authed"] is True
 
 
 def test_origin_check_rejects_cross_site(client, monkeypatch):
@@ -470,30 +458,18 @@ def test_song_audio_streams_allowed_host(client, monkeypatch):
     assert resp.headers["content-type"].startswith("audio/mpeg")
 
 
-def test_sing_page_requires_auth_and_renders(client):
+def test_sing_page_renders_without_auth(client):
     c, _ = client
-    resp = c.get("/sing", follow_redirects=False)
-    assert resp.status_code == 302
-    assert resp.headers["location"] == "/login"
-    c.post("/api/auth/login", json={"password": PASSWORD})
     page = c.get("/sing")
     assert page.status_code == 200
     assert "/static/web/js/sing.js" in page.text
 
 
-def test_relic_page_requires_auth_and_renders(client):
+def test_relic_redirects_to_standalone_domain(client):
     c, _ = client
     resp = c.get("/relic", follow_redirects=False)
     assert resp.status_code == 302
-    assert resp.headers["location"] == "/login"
-    c.post("/api/auth/login", json={"password": PASSWORD})
-    page = c.get("/relic")
-    assert page.status_code == 200
-    assert "/static/web/js/relic.js" in page.text
-    assert "BTF-LIGHTING" in page.text
-    assert "The Relic" in page.text
-    assert "2%" in page.text
-    assert "15%" in page.text
+    assert resp.headers["location"] == "https://relic.judestjohn.com"
 
 
 def test_api_requirements_are_minimal():

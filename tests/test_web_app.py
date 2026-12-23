@@ -80,25 +80,19 @@ async def test_health_is_public():
 
 
 @_async
-async def test_index_redirects_when_unauthenticated():
+async def test_index_renders_without_auth():
     client, close = await _build_client_factory(RAW_API_KEY)()
     try:
         resp = await client.get("/", allow_redirects=False)
-        assert resp.status == 302
-        assert resp.headers["Location"] == "/login"
+        assert resp.status == 200
     finally:
         await close()
 
 
 @_async
-async def test_admits_page_requires_auth_and_renders():
+async def test_admits_page_renders_without_auth():
     client, close = await _build_client_factory(RAW_API_KEY)()
     try:
-        resp = await client.get("/admits", allow_redirects=False)
-        assert resp.status == 302
-        assert resp.headers["Location"] == "/login"
-
-        await client.post("/api/auth/login", json={"password": PASSWORD})
         page = await client.get("/admits")
         assert page.status == 200
         body = await page.text()
@@ -109,13 +103,11 @@ async def test_admits_page_requires_auth_and_renders():
 
 
 @_async
-async def test_api_returns_401_when_unauthenticated():
+async def test_api_accessible_without_auth():
     client, close = await _build_client_factory(RAW_API_KEY)()
     try:
-        resp = await client.post("/api/web/realtime/session", json={})
-        assert resp.status == 401
-        body = await resp.json()
-        assert body["error"] == "unauthorized"
+        resp = await client.get("/api/web/config")
+        assert resp.status == 200
     finally:
         await close()
 
@@ -140,7 +132,7 @@ async def test_login_flow_and_me():
         assert logout.status == 200
 
         me_after = await client.get("/api/auth/me")
-        assert (await me_after.json())["authed"] is False
+        assert (await me_after.json())["authed"] is True
     finally:
         await close()
 
@@ -441,13 +433,9 @@ async def test_song_audio_streams_allowed_host():
 
 
 @_async
-async def test_sing_page_requires_auth_and_renders():
+async def test_sing_page_renders_without_auth():
     client, close = await _build_song_client_factory(SPOTIFY_ID, SPOTIFY_SECRET)()
     try:
-        resp = await client.get("/sing", allow_redirects=False)
-        assert resp.status == 302
-        assert resp.headers["Location"] == "/login"
-        await client.post("/api/auth/login", json={"password": PASSWORD})
         page = await client.get("/sing")
         assert page.status == 200
         assert "/static/web/js/sing.js" in await page.text()
@@ -456,21 +444,12 @@ async def test_sing_page_requires_auth_and_renders():
 
 
 @_async
-async def test_relic_page_requires_auth_and_renders():
+async def test_relic_redirects_to_standalone_domain():
     client, close = await _build_song_client_factory(SPOTIFY_ID, SPOTIFY_SECRET)()
     try:
         resp = await client.get("/relic", allow_redirects=False)
         assert resp.status == 302
-        assert resp.headers["Location"] == "/login"
-        await client.post("/api/auth/login", json={"password": PASSWORD})
-        page = await client.get("/relic")
-        assert page.status == 200
-        body = await page.text()
-        assert "/static/web/js/relic.js" in body
-        assert "BTF-LIGHTING" in body
-        assert "The Relic" in body
-        assert "2%" in body
-        assert "15%" in body
+        assert resp.headers["Location"] == "https://relic.judestjohn.com"
     finally:
         await close()
 
@@ -482,13 +461,10 @@ def test_frontend_assets_present():
         "index.html",
         "admits.html",
         "sing.html",
-        "relic.html",
         "css/app.css",
-        "css/relic.css",
         "js/app.js",
         "js/admits.js",
         "js/sing.js",
-        "js/relic.js",
         "js/auth.js",
         "js/serial.js",
         "js/bottango.js",
