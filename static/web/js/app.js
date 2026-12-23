@@ -3,7 +3,7 @@
 // Nothing here talks to OpenAI directly — every OpenAI call rides
 // through /api/web/* so the raw key stays on the server.
 
-import { apiJson, whoami, logout } from "./auth.js";
+import { apiJson } from "./auth.js";
 import { WebSerialTransport, MockTransport } from "./serial.js";
 import { EnvelopeFollower, DEFAULT_JAW_CALIBRATION } from "./envelope.js";
 import { BehaviorEngine, DEFAULT_GAINS } from "./behavior.js";
@@ -18,12 +18,6 @@ import {
   persistSelectTo,
   outputPickerSupported,
 } from "./audio_devices.js";
-
-// ---- auth gate ----
-(async () => {
-  const me = await whoami();
-  if (!me.authed) location.replace("/login");
-})();
 
 // ---- element refs ----
 const $ = (id) => document.getElementById(id);
@@ -509,19 +503,9 @@ async function sendTyped() {
 $("typedSendBtn").addEventListener("click", sendTyped);
 $("typedInput").addEventListener("keydown", (ev) => { if (ev.key === "Enter") sendTyped(); });
 
-// ---- logout + unload ----
-$("logoutBtn").addEventListener("click", () => logout());
+// ---- unload ----
 window.addEventListener("beforeunload", async () => {
   try { if (rt) await rt.stop(); } catch (_) {}
   try { if (faceTracker) await faceTracker.stop(); } catch (_) {}
   try { if (transport) await transport.disconnect(); } catch (_) {}
 });
-
-// Small session hint in the top bar.
-(async () => {
-  const me = await whoami();
-  if (me.authed && me.exp) {
-    const mins = Math.max(0, Math.round((me.exp - Date.now() / 1000) / 60));
-    $("sessionHint").textContent = `session · ${mins}m`;
-  }
-})();
