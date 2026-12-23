@@ -70,6 +70,22 @@ const els = {
   exportText: $("exportText"),
   copyExportBtn: $("copyExportBtn"),
   logoutBtn: $("logoutBtn"),
+  progToggleBtn: $("progToggleBtn"),
+  progPreviewAllBtn: $("progPreviewAllBtn"),
+  progStatusPill: $("progStatusPill"),
+  progBody: $("progBody"),
+  progSectionPills: $("progSectionPills"),
+  progSelBadge: $("progSelBadge"),
+  stripGrid: $("stripGrid"),
+  progStartInput: $("progStartInput"),
+  progEndInput: $("progEndInput"),
+  progStartDec: $("progStartDec"),
+  progStartInc: $("progStartInc"),
+  progEndDec: $("progEndDec"),
+  progEndInc: $("progEndInc"),
+  progFlipBtn: $("progFlipBtn"),
+  progAssignPrimaryBtn: $("progAssignPrimaryBtn"),
+  progAssignSecondaryBtn: $("progAssignSecondaryBtn"),
 };
 
 /** @type {SerialPort|null} */
@@ -198,6 +214,7 @@ function setConnected(on) {
   for (const b of [els.triggerBtn, els.resetBtn, els.calBtn, els.printBtn]) {
     b.disabled = !on;
   }
+  updateProgrammerStatusPill();
 }
 
 const STATE_CLASS = {
@@ -387,7 +404,8 @@ async function pushLiveToBoard({ silent = false, force = false, restartMagma = t
 function scheduleRangePush() {
   clearTimeout(livePushTimer);
   livePushTimer = setTimeout(() => {
-    pushLiveToBoard({ force: true }).catch((e) => log(e.message, { err: true }));
+    pushLiveToBoard({ force: true, restartMagma: !prog.open }).catch((e) => log(e.message, { err: true }));
+    if (prog.open) renderStripGrid();
   }, 400);
 }
 
@@ -405,9 +423,15 @@ async function connect() {
   lastPushedJson = "";
   lastMagmaPayload = "";
   await pushLiveToBoard({ force: true, restartMagma: false });
+  if (prog.open || prog.previewAll) {
+    await sendProbeNow();
+  }
 }
 
 async function disconnect() {
+  if (writer && (prog.open || prog.previewAll)) {
+    try { await writeSerial("=W\r\n"); } catch (_) {}
+  }
   readLoopAbort?.abort();
   readLoopAbort = null;
   try { await writer?.close(); } catch (_) {}
@@ -467,7 +491,7 @@ function renderRangeSection(key, title, tag, desc, extraClass, showDirection) {
   const rows = section.querySelector(".range-rows");
   const ranges = config[key] || [];
   ranges.forEach((r, i) => rows.appendChild(makeRangeRow(key, i, r, showDirection)));
-  if (!ranges.length) rows.appendChild(makeRangeRow(key, 0, { start: 0, end: 0 }, showDirection));
+  if (!ranges.length) rows.appendChild(makeRangeRow(key, 0, { start: "", end: "" }, showDirection));
 
   if (key === "magma") {
     const full = document.createElement("button");
@@ -625,6 +649,7 @@ function renderForm() {
 
   // Paint pills after section rows are mounted so per-section aria-pressed states apply.
   paintBrightnessPills();
+  renderStripGrid();
 
   els.rangeSections.querySelectorAll(".add-range").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -711,9 +736,17 @@ function handleShortcut(key) {
   const run = (fn) => fn().catch((e) => log(e.message, { err: true }));
   switch (key) {
     case "t":
+      if (prog.open || prog.previewAll) {
+        prog.previewAll = false;
+        setProgrammerOpen(false, { sendOff: false });
+      }
       if (!els.triggerBtn.disabled) run(() => sendCmd("t"));
       break;
     case "r":
+      if (prog.open || prog.previewAll) {
+        prog.previewAll = false;
+        setProgrammerOpen(false, { sendOff: false });
+      }
       if (!els.resetBtn.disabled) run(() => sendCmd("r"));
       break;
     case "c":
@@ -727,6 +760,361 @@ function handleShortcut(key) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Interactive Strip Programmer (live pixel walk + drag + assign)
+// ---------------------------------------------------------------------------
+
+const PROG_SECTIONS = [
+  { key: "crystal1", label: "Crystal I", code: "C", multi: false },
+  { key: "orb", label: "Orb (Hand)", code: "O", multi: false },
+  { key: "crystal2", label: "Crystal II", code: "D", multi: false },
+  { key: "magma", label: "Molten Cracks", code: "M", multi: true },
+  { key: "emerald", label: "Emerald (Green)", code: "E", multi: true },
+  { key: "fiber", label: "Fiber (5-Strand)", code: "F", multi: false },
+  { key: "hidden", label: "Sealed / Dark", code: "H", multi: true },
+];
+
+const prog = {
+  open: false,
+  previewAll: false,
+  section: "crystal1",
+  start: 0,
+  end: 4,
+  dragging: false,
+  dragAnchor: 0,
+  probeTimer: null,
+};
+
+function currentProgSectionMeta() {
+  return PROG_SECTIONS.find((s) => s.key === prog.section) || PROG_SECTIONS[0];
+}
+
+function updateProgrammerStatusPill() {
+  if (!els.progStatusPill || !els.progToggleBtn) return;
+  if (prog.open) {
+    els.progStatusPill.textContent = writer ? "Live on stone" : "Ready (unlinked)";
+    els.progStatusPill.className = writer ? "status-chip status-on" : "status-chip status-off";
+    els.progToggleBtn.textContent = "Exit programmer";
+  } else if (prog.previewAll) {
+    els.progStatusPill.textContent = writer ? "Previewing all" : "Off";
+    els.progStatusPill.className = writer ? "status-chip status-on" : "status-chip status-off";
+    els.progToggleBtn.textContent = "Open programmer";
+  } else {
+    els.progStatusPill.textContent = "Off";
+    els.progStatusPill.className = "status-chip status-off";
+    els.progToggleBtn.textContent = "Open programmer";
+  }
+  if (els.progPreviewAllBtn) {
+    els.progPreviewAllBtn.textContent = prog.previewAll ? "Stop preview" : "Preview all";
+  }
+}
+
+async function sendProbeNow() {
+  if (!writer) return;
+  if (prog.open) {
+    const meta = currentProgSectionMeta();
+    const s = clampIndex(prog.start);
+    const e = clampIndex(prog.end);
+    await writeSerial(`=W${s},${e},${meta.code}\r\n`);
+  } else if (prog.previewAll) {
+    await writeSerial("=Wall\r\n");
+  } else {
+    await writeSerial("=W\r\n");
+  }
+}
+
+function scheduleProbeSend() {
+  if (!writer || (!prog.open && !prog.previewAll)) return;
+  clearTimeout(prog.probeTimer);
+  prog.probeTimer = setTimeout(() => {
+    sendProbeNow().catch((e) => log(e.message, { err: true }));
+  }, 35);
+}
+
+function setProgrammerOpen(on, { sendOff = true } = {}) {
+  prog.open = on;
+  if (on) prog.previewAll = false;
+  if (els.progBody) {
+    els.progBody.classList.toggle("hidden", !on);
+  }
+  updateProgrammerStatusPill();
+  if (on) {
+    renderProgrammerPills();
+    renderStripGrid();
+    syncProgrammerInputs();
+    if (writer) sendProbeNow().catch((e) => log(e.message, { err: true }));
+  } else if (sendOff && writer) {
+    sendProbeNow().catch((e) => log(e.message, { err: true }));
+  }
+}
+
+function ownerMapForStrip() {
+  const owners = new Map();
+  // Priority: later entries win visually if overlapping; hidden shown distinctly.
+  for (const key of ["emerald", "fiber", "crystal2", "crystal1", "magma", "orb", "hidden"]) {
+    for (const r of config[key] || []) {
+      const lo = Math.min(clampIndex(r.start), clampIndex(r.end));
+      const hi = Math.max(clampIndex(r.start), clampIndex(r.end));
+      for (let i = lo; i <= hi; i++) {
+        owners.set(i, key);
+      }
+    }
+  }
+  return owners;
+}
+
+function renderProgrammerPills() {
+  if (!els.progSectionPills) return;
+  els.progSectionPills.replaceChildren(
+    ...PROG_SECTIONS.map((s) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "prog-sec-pill";
+      btn.dataset.sec = s.key;
+      btn.setAttribute("aria-pressed", String(prog.section === s.key));
+      btn.innerHTML = `<span class="dot" aria-hidden="true"></span><span>${s.label}</span>`;
+      btn.addEventListener("click", () => {
+        prog.section = s.key;
+        const existing = config[s.key]?.[0];
+        if (existing && Number.isFinite(Number(existing.start)) && Number.isFinite(Number(existing.end))) {
+          prog.start = clampIndex(existing.start);
+          prog.end = clampIndex(existing.end);
+        }
+        renderProgrammerPills();
+        syncProgrammerInputs();
+        updateStripSelectionHighlight();
+        scheduleProbeSend();
+      });
+      return btn;
+    }),
+  );
+  updateAssignButtons();
+}
+
+function updateAssignButtons() {
+  const meta = currentProgSectionMeta();
+  const s = clampIndex(prog.start);
+  const e = clampIndex(prog.end);
+  if (!els.progAssignPrimaryBtn || !els.progAssignSecondaryBtn) return;
+  if (meta.multi) {
+    els.progAssignPrimaryBtn.textContent = `+ Add ${s}→${e} to ${meta.label}`;
+    els.progAssignSecondaryBtn.textContent = `Replace ${meta.label} with ${s}→${e}`;
+  } else {
+    els.progAssignPrimaryBtn.textContent = `Set ${meta.label} to ${s}→${e}`;
+    els.progAssignSecondaryBtn.textContent = `+ Add extra segment to ${meta.label}`;
+  }
+}
+
+function syncProgrammerInputs() {
+  const s = clampIndex(prog.start);
+  const e = clampIndex(prog.end);
+  prog.start = s;
+  prog.end = e;
+  if (els.progStartInput) els.progStartInput.value = String(s);
+  if (els.progEndInput) els.progEndInput.value = String(e);
+  const count = Math.abs(e - s) + 1;
+  if (els.progSelBadge) {
+    els.progSelBadge.textContent = `${s} → ${e} (${count} LED${count === 1 ? "" : "s"})`;
+  }
+  document.querySelectorAll(".prog-width").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(Number(btn.dataset.width) === count));
+  });
+  updateAssignButtons();
+}
+
+function renderStripGrid() {
+  if (!els.stripGrid) return;
+  const total = Math.max(1, Math.min(500, Number(els.totalLeds?.value) || config.totalLeds || 144));
+  const owners = ownerMapForStrip();
+  const rowSize = 24;
+  const rows = [];
+
+  for (let rowStart = 0; rowStart < total; rowStart += rowSize) {
+    const row = document.createElement("div");
+    row.className = "strip-row";
+
+    const label = document.createElement("span");
+    label.className = "strip-row-label";
+    label.textContent = `${rowStart}–${Math.min(total - 1, rowStart + rowSize - 1)}`;
+    row.appendChild(label);
+
+    const rowEnd = Math.min(total, rowStart + rowSize);
+    for (let i = rowStart; i < rowEnd; i++) {
+      const cell = document.createElement("div");
+      cell.className = "led-cell";
+      cell.dataset.idx = String(i);
+      const owner = owners.get(i);
+      if (owner) cell.classList.add(`sec-${owner}`);
+      cell.textContent = i % 5 === 0 || i === total - 1 ? String(i) : "";
+      cell.title = owner ? `LED ${i} (${owner})` : `LED ${i}`;
+      row.appendChild(cell);
+    }
+    rows.push(row);
+  }
+
+  els.stripGrid.replaceChildren(...rows);
+  updateStripSelectionHighlight();
+}
+
+function updateStripSelectionHighlight() {
+  if (!els.stripGrid) return;
+  const lo = Math.min(clampIndex(prog.start), clampIndex(prog.end));
+  const hi = Math.max(clampIndex(prog.start), clampIndex(prog.end));
+  const targetCls = `target-${prog.section}`;
+  els.stripGrid.querySelectorAll(".led-cell").forEach((cell) => {
+    const idx = Number(cell.dataset.idx);
+    const selected = idx >= lo && idx <= hi;
+    cell.classList.toggle("is-selected", selected);
+    for (const s of PROG_SECTIONS) {
+      cell.classList.remove(`target-${s.key}`);
+    }
+    if (selected) cell.classList.add(targetCls);
+  });
+}
+
+function setSelection(start, end) {
+  prog.start = clampIndex(start);
+  prog.end = clampIndex(end);
+  syncProgrammerInputs();
+  updateStripSelectionHighlight();
+  scheduleProbeSend();
+}
+
+function pushWindow(delta) {
+  const maxIdx = lastPixelIndex();
+  const s = clampIndex(prog.start);
+  const e = clampIndex(prog.end);
+  const span = Math.abs(e - s);
+  const forward = s <= e;
+  let newLo = (forward ? s : e) + delta;
+  newLo = Math.max(0, Math.min(maxIdx - span, newLo));
+  const newHi = newLo + span;
+  if (forward) {
+    setSelection(newLo, newHi);
+  } else {
+    setSelection(newHi, newLo);
+  }
+}
+
+async function assignSelectionToSection(appendMode) {
+  const meta = currentProgSectionMeta();
+  const range = { start: clampIndex(prog.start), end: clampIndex(prog.end) };
+  if (!Array.isArray(config[meta.key])) config[meta.key] = [];
+
+  if (appendMode) {
+    const duplicate = config[meta.key].some(
+      (r) => Number(r.start) === range.start && Number(r.end) === range.end,
+    );
+    if (!duplicate) config[meta.key].push(range);
+  } else {
+    config[meta.key] = [range];
+  }
+
+  persistConfig();
+  renderForm();
+  updateAssignButtons();
+  log(`Saved ${range.start}→${range.end} to ${meta.label} (${config[meta.key].length} segment${config[meta.key].length === 1 ? "" : "s"})`);
+
+  if (writer) {
+    await pushLiveToBoard({ force: true, restartMagma: false });
+    await sendProbeNow();
+  }
+}
+
+function initProgrammer() {
+  if (!els.programmerPanel && !$("programmerPanel")) return;
+
+  renderProgrammerPills();
+  syncProgrammerInputs();
+  renderStripGrid();
+  updateProgrammerStatusPill();
+
+  els.progToggleBtn?.addEventListener("click", () => {
+    setProgrammerOpen(!prog.open);
+  });
+
+  els.progPreviewAllBtn?.addEventListener("click", () => {
+    prog.previewAll = !prog.previewAll;
+    if (prog.previewAll && prog.open) {
+      setProgrammerOpen(false, { sendOff: false });
+    }
+    updateProgrammerStatusPill();
+    if (!writer) {
+      log("Link the stone first to preview live");
+      return;
+    }
+    pushLiveToBoard({ force: true, restartMagma: false })
+      .then(() => sendProbeNow())
+      .catch((e) => log(e.message, { err: true }));
+  });
+
+  // Drag-to-select across strip cells
+  els.stripGrid?.addEventListener("pointerdown", (e) => {
+    const cell = e.target.closest(".led-cell");
+    if (!cell) return;
+    e.preventDefault();
+    const idx = Number(cell.dataset.idx);
+    prog.dragging = true;
+    prog.dragAnchor = idx;
+    els.stripGrid.setPointerCapture?.(e.pointerId);
+    setSelection(idx, idx);
+  });
+
+  els.stripGrid?.addEventListener("pointermove", (e) => {
+    if (!prog.dragging) return;
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    const cell = hit?.closest?.(".led-cell");
+    if (!cell) return;
+    const idx = Number(cell.dataset.idx);
+    if (idx !== prog.end) {
+      setSelection(prog.dragAnchor, idx);
+    }
+  });
+
+  const endDrag = () => {
+    prog.dragging = false;
+  };
+  els.stripGrid?.addEventListener("pointerup", endDrag);
+  els.stripGrid?.addEventListener("pointercancel", endDrag);
+
+  document.querySelectorAll(".prog-push").forEach((btn) => {
+    btn.addEventListener("click", () => pushWindow(Number(btn.dataset.delta)));
+  });
+
+  document.querySelectorAll(".prog-width").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const w = Number(btn.dataset.width);
+      const s = clampIndex(prog.start);
+      const e = Math.min(lastPixelIndex(), s + w - 1);
+      setSelection(s, e);
+    });
+  });
+
+  els.progStartDec?.addEventListener("click", () => setSelection(prog.start - 1, prog.end));
+  els.progStartInc?.addEventListener("click", () => setSelection(prog.start + 1, prog.end));
+  els.progEndDec?.addEventListener("click", () => setSelection(prog.start, prog.end - 1));
+  els.progEndInc?.addEventListener("click", () => setSelection(prog.start, prog.end + 1));
+  els.progFlipBtn?.addEventListener("click", () => setSelection(prog.end, prog.start));
+
+  els.progStartInput?.addEventListener("input", () => {
+    if (els.progStartInput.value === "") return;
+    setSelection(els.progStartInput.value, prog.end);
+  });
+  els.progEndInput?.addEventListener("input", () => {
+    if (els.progEndInput.value === "") return;
+    setSelection(prog.start, els.progEndInput.value);
+  });
+
+  els.progAssignPrimaryBtn?.addEventListener("click", () => {
+    const meta = currentProgSectionMeta();
+    assignSelectionToSection(meta.multi).catch((e) => log(e.message, { err: true }));
+  });
+  els.progAssignSecondaryBtn?.addEventListener("click", () => {
+    const meta = currentProgSectionMeta();
+    assignSelectionToSection(!meta.multi).catch((e) => log(e.message, { err: true }));
+  });
+}
+
 function init() {
   if (!("serial" in navigator)) {
     els.serialWarn.classList.remove("hidden");
@@ -734,6 +1122,7 @@ function init() {
   }
 
   renderForm();
+  initProgrammer();
   checkSession();
 
   els.connectBtn.addEventListener("click", () => connect().catch((e) => log(e.message, { err: true })));
@@ -774,10 +1163,22 @@ function init() {
   els.triggerThresh.addEventListener("change", scheduleThresholdPush);
   els.releaseThresh.addEventListener("input", scheduleThresholdPush);
   els.releaseThresh.addEventListener("change", scheduleThresholdPush);
-  els.totalLeds.addEventListener("input", scheduleRangePush);
-  els.rangeSections.addEventListener("input", scheduleRangePush);
+  els.totalLeds.addEventListener("input", () => {
+    renderStripGrid();
+    syncProgrammerInputs();
+    scheduleRangePush();
+  });
+  els.rangeSections.addEventListener("input", () => {
+    syncConfigFromForm();
+    renderStripGrid();
+    scheduleRangePush();
+  });
   els.rangeSections.addEventListener("click", (e) => {
-    if (e.target.closest(".btn-icon")) scheduleRangePush();
+    if (e.target.closest(".btn-icon")) {
+      syncConfigFromForm();
+      renderStripGrid();
+      scheduleRangePush();
+    }
   });
 
   els.exportBtn.addEventListener("click", () => {
@@ -812,6 +1213,12 @@ function init() {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
     if (els.exportDialog.open) return;
     if (isTypingTarget(document.activeElement)) return;
+    if (prog.open && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      const step = e.shiftKey ? 5 : 1;
+      pushWindow(e.key === "ArrowRight" ? step : -step);
+      return;
+    }
     const key = e.key.length === 1 ? e.key.toLowerCase() : "";
     if (!"trcp".includes(key)) return;
     e.preventDefault();
